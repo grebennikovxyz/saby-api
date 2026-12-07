@@ -86,8 +86,10 @@ async def collect_incoming(db, client, inn, org, now):
 
 async def collect_regulators(db, client, inn, org, now):
     today = now.date()
-    last = setting(db, "regulator_date")
+    last = setting(db, "regulator_date_v2")
     start = date.fromisoformat(last) - timedelta(days=1) if last else today - timedelta(days=6)
+    if not last and (previous := setting(db, "regulator_date")):
+        start = min(start, date.fromisoformat(previous) - timedelta(days=1))
     while start <= today:
         end = min(start + timedelta(days=6), today)
         args = {"inn": inn, "date_from": start.isoformat(), "date_to": end.isoformat(), "page_size": 50}
@@ -113,7 +115,7 @@ async def collect_regulators(db, client, inn, org, now):
             seen.add(signature)
             args["cursor"] = cursor
         with db:
-            db.execute("INSERT OR REPLACE INTO settings VALUES('regulator_date',?)", (end.isoformat(),))
+            db.execute("INSERT OR REPLACE INTO settings VALUES('regulator_date_v2',?)", (end.isoformat(),))
         start = end + timedelta(days=1)
 
 

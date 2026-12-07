@@ -44,6 +44,7 @@ def fingerprint(data):
 
 async def pages(fetch, args, *, cursor=False):
     seen = set()
+    continuations = set()
     while True:
         result = await fetch(args)
         rows = result["items"]
@@ -56,8 +57,12 @@ async def pages(fetch, args, *, cursor=False):
         if not result["has_more"]:
             return
         key = "next_cursor" if cursor else "next_page"
-        if not rows or result.get(key) is None:
+        if (not cursor and not rows) or result.get(key) is None:
             raise SabyError("Источник не вернул продолжение списка.")
+        token = fingerprint(result[key])
+        if token in continuations:
+            raise SabyError("Источник повторил указатель следующей страницы.")
+        continuations.add(token)
         args = {**args, "cursor" if cursor else "page": result[key]}
 
 

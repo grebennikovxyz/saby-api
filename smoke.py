@@ -24,7 +24,7 @@ async def main(live):
                     "list_reporting_events", "list_warehouses", "get_warehouse", "get_crm_lead_status",
                     "list_employees", "list_departments", "list_catalog", "list_service_staff", "get_service_availability",
                     "prepare_monthly_backup", "confirm_monthly_backup", "get_backup_status", "disable_monthly_backup",
-                    "list_regulator_notices", "get_bank_statement", "reconcile_bank_payments", "get_edo_file", "list_stock_documents",
+                    "get_regulator_notice", "get_regulator_file", "list_regulator_notices", "get_bank_statement", "reconcile_bank_payments", "get_edo_file", "list_stock_documents",
                     "get_stock_balances", "get_staff_leave", "find_crm_leads", "list_sent_documents", "list_counterparty_responses", "get_report_calendar", "get_bank_balances", "get_notifications"}
         if not expected.issubset(names):
             raise SystemExit("В списке MCP отсутствуют ожидаемые инструменты.")

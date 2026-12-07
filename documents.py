@@ -122,11 +122,35 @@ def regulator_kind(doc):
         return None
     ext = doc.get("Расширение") or {}
     codes = {v for v in (doc.get("Тип"), doc.get("Подтип"), ext.get("ТипКомплекта"), ext.get("ПодТипКомплекта"), ext.get("ПодТип")) if isinstance(v, str)}
-    if any(v.split("/")[0] == "ИстребованиеФНС" or v in {"ОтчетФНС/1165013", "1165013", "ПрилТребНДС"} for v in codes):
+    if any(v.split("/")[0] in {"RequirementFNS", "ИстребованиеФНС"} or v in {"ОтчетФНС/1165013", "1165013", "ПрилТребНДС"} for v in codes):
         return "fns_demand"
     if "РассылкаЭО" in codes:
         return "agency_letter"
     return None
+
+
+def same_organization(doc, args):
+    org = party_fields(doc.get("НашаОрганизация") or {})
+    if not org.get("ИНН"):
+        raise SabyError("Saby не указал ИНН владельца документа отчётности.")
+    return org["ИНН"] == args["inn"] and (not args.get("kpp") or org.get("КПП") == args["kpp"])
+
+
+def notice_fields(doc):
+    state = (doc.get("Состояние") or {}).get("Название")
+    reply = {"требует ответа": "needs_response", "ожидает ответа": "needs_response",
+             "ответ отправлен": "sent", "ответ принят": "sent"}.get(str(state).casefold(), "unknown")
+    raw_due = (doc.get("Расширение") or {}).get("СрокОтвета")
+    try:
+        deadline = datetime.strptime(raw_due, "%d.%m.%Y").date().isoformat()
+    except (ValueError, TypeError):
+        deadline = None
+    party = doc.get("Контрагент") or {}
+    sender = party_fields(party)
+    if not sender and isinstance(party.get("Описание"), str):
+        sender = {"Название": party["Описание"]}
+    return {"notice_kind": regulator_kind(doc), "organization": party_fields(doc.get("НашаОрганизация") or {}),
+            "sender": sender, "document_due": doc.get("Срок") or None, "response_due": deadline, "reply_status": reply}
 
 
 async def reporting_events(client: SabyClient, args: dict, *, notices_only=False):
@@ -146,38 +170,26 @@ async def reporting_events(client: SabyClient, args: dict, *, notices_only=False
     result = await rpc(client, "СБИС.СписокИзменений", {"Фильтр": filt})
     rows, more = page_rows(result, "Документ")
     items = []
+    next_cursor = None
     for row in rows:
         events = row.get("Событие")
         if not row.get("Идентификатор") or not isinstance(events, list) or not events:
             raise SabyError("Saby вернул документ отчётности без идентификатора или событий.")
-        kind = regulator_kind(row)
-        state = (row.get("Состояние") or {}).get("Название")
-        reply = {"требует ответа":"needs_response", "ожидает ответа":"needs_response",
-                 "ответ отправлен":"sent", "ответ принят":"sent"}.get(str(state).casefold(), "unknown")
-        deadline = (row.get("Расширение") or {}).get("СрокОтвета")
-        if isinstance(deadline, str):
-            try:
-                deadline = datetime.strptime(deadline, "%d.%m.%Y").date().isoformat()
-            except ValueError:
-                deadline = None
-        else:
-            deadline = None
-        counterparty = row.get("Контрагент") or {}
-        sender = party_fields(counterparty)
-        if not sender and isinstance(counterparty.get("Описание"), str):
-            sender = {"Название": counterparty["Описание"]}
+        in_scope = same_organization(row, args)
+        fields = notice_fields(row) if in_scope else {}
         for event in events:
             if not isinstance(event, dict) or not event.get("Идентификатор"):
                 raise SabyError("В истории отчётности отсутствует идентификатор события.")
             when = report_time(event.get("ДатаВремя")).strftime("%d.%m.%Y %H.%M.%S")
+            if more:
+                next_cursor = {"document_id": row["Идентификатор"], "event_id": event["Идентификатор"], "event_at": when}
+            if not in_scope:
+                continue
             items.append({"document_id": row["Идентификатор"], "title": row.get("Название"), "direction": row.get("Направление"),
                           "status": (row.get("Состояние") or {}).get("Название"),
                           "event_id": event["Идентификатор"], "event_at": when, "event": event.get("Название"),
                           "group": (event.get("Группа") or {}).get("Название"),
-                          "notice_kind": kind, "organization": party_fields(row.get("НашаОрганизация") or {}),
-                          "sender": sender, "document_due": row.get("Срок") or None,
-                          "response_due": deadline, "reply_status": reply})
-    next_cursor = {k: items[-1][k] for k in ("document_id", "event_id", "event_at")} if more else None
+                          **fields})
     if more and next_cursor == cursor:
         raise SabyError("Saby повторил курсор событий отчётности.")
     if notices_only:

@@ -18,7 +18,8 @@ MAX_MESSAGE = 8 * 1024 * 1024
 
 
 @asynccontextmanager
-async def download(client, url):
+async def download(client, url, *, require_zip=True):
+    limit = MAX_DOWNLOAD if require_zip else MAX_MESSAGE
     target = urlsplit(url)
     trusted = {"online.sbis.ru", "online.saby.ru", "disk.sbis.ru", "disk.saby.ru"}
     if (
@@ -28,26 +29,35 @@ async def download(client, url):
         or target.password is not None
         or target.port not in (None, 443)
     ):
-        raise SabyError("Неподдерживаемый адрес архива документа.")
+        raise SabyError("Неподдерживаемый адрес файла Saby.")
     headers = (
         {"X-SBISAccessToken": await client.get_token()}
         if target.hostname in {"online.sbis.ru", "online.saby.ru"}
         else {}
     )
-    with SpooledTemporaryFile(max_size=4 * 1024 * 1024) as f:
+    with SpooledTemporaryFile(max_size=4 * 1024 * 1024 if require_zip else limit) as f:
         async with client.http.stream(
             "GET", url, headers=headers, follow_redirects=False
         ) as response:
             if response.status_code != 200:
-                raise SabyError("Saby не выдал архив документа.")
+                raise SabyError("Saby не выдал запрошенный файл.")
             async for block in response.aiter_bytes():
-                if f.tell() + len(block) > MAX_DOWNLOAD:
-                    raise SabyError("ZIP документа превышает 256 МиБ.")
+                if f.tell() + len(block) > limit:
+                    raise SabyError(f"Размер файла превышает {limit // (1024 * 1024)} МиБ.")
                 f.write(block)
-        if not is_zipfile(f):
+        if require_zip and not is_zipfile(f):
             raise SabyError("Saby вернул файл другого формата.")
         f.seek(0)
         yield f
+
+
+def file_result(uri, name, mime, data):
+    return types.CallToolResult(content=[
+        types.TextContent(type="text", text=f"Файл {name} из Saby."),
+        types.EmbeddedResource(type="resource", resource=types.BlobResourceContents(
+            uri=uri, mime_type=mime, blob=base64.b64encode(data).decode("ascii")
+        )),
+    ])
 
 
 async def attachment_archive(client, url, archive, name):
@@ -138,16 +148,4 @@ async def read(client, args, *, listing):
                 "Архив превышает 8 МиБ. Запросите список и выберите отдельный файл."
             )
         uri = f"saby://documents/{uid}/{revision}/{quote(name, safe='')}"
-        return types.CallToolResult(
-            content=[
-                types.TextContent(type="text", text=f"Файл {name} из архива Saby."),
-                types.EmbeddedResource(
-                    type="resource",
-                    resource=types.BlobResourceContents(
-                        uri=uri,
-                        mime_type=mime,
-                        blob=base64.b64encode(data).decode("ascii"),
-                    ),
-                ),
-            ]
-        )
+        return file_result(uri, name, mime, data)

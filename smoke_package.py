@@ -21,7 +21,7 @@ async def main():
                 "list_organizations", "list_reporting_events", "list_warehouses", "get_warehouse", "get_crm_lead_status",
                 "list_employees", "list_departments", "list_catalog", "list_service_staff", "get_service_availability",
                 "prepare_monthly_backup", "confirm_monthly_backup", "get_backup_status", "disable_monthly_backup",
-                    "list_regulator_notices", "get_bank_statement", "reconcile_bank_payments", "get_edo_file", "list_stock_documents",
+                    "get_regulator_notice", "get_regulator_file", "list_regulator_notices", "get_bank_statement", "reconcile_bank_payments", "get_edo_file", "list_stock_documents",
                     "get_stock_balances", "get_staff_leave", "find_crm_leads", "list_sent_documents", "list_counterparty_responses", "list_incoming_documents", "get_bank_balances", "get_report_calendar", "get_notifications"}.issubset({tool.name for tool in listing.tools})
         result = await session.call_tool("get_item", {"externalId": "invalid"})
         assert result.is_error

@@ -87,6 +87,7 @@ class ExtensionTests(unittest.IsolatedAsyncioTestCase):
                     "Идентификатор": DOC,
                     "Номер": "42",
                     "Сумма": "50",
+                    "НашаОрганизация": {"СвЮЛ": {"ИНН": INN}},
                     "Контрагент": {"СвЮЛ": {"ИНН": PARTY}},
                 }
             ]
@@ -103,11 +104,29 @@ class ExtensionTests(unittest.IsolatedAsyncioTestCase):
                 report["payments"][0]["invoice_candidates"],
                 [{"document_id": DOC, "number": "42"}],
             )
+            self.assertEqual(report["payments"][0]["invoice_match"]["status"], "full")
             with self.assertRaises(SabyError):
                 await statement.reconcile(None, {**args, "inn": PARTY})
         (self.folder / "2.txt").write_bytes(body.replace(b"140.00", b"145.00"))
         with self.assertRaises(SabyError):
             statement.statement(ACCOUNT, "2026-12-02")
+
+    def test_partial_and_grouped_invoice_suggestions(self):
+        from decimal import Decimal
+        bills = [{"document_id": DOC, "party_inn": PARTY, "number": "42", "amount": Decimal("70")},
+                 {"document_id": EVENT, "party_inn": PARTY, "number": "AB-5", "amount": Decimal("30")}]
+        def match(purpose, amount, registry=bills):
+            return statement.match_bills({"purpose": purpose, "amount": amount, "party_inn": PARTY}, registry)
+
+        part = match("По счёту №42", "50")
+        self.assertEqual((part["status"], part["payment_minus_face"]), ("partial", "-20.00"))
+        group = match("По счетам №42 от 01.12.2026 и №AB-5, в том числе НДС", "100")
+        self.assertEqual((group["status"], group["referenced_total"]), ("group_total", "100.00"))
+        self.assertEqual(match("По счетам №42 и №AB-5", "90")["status"], "review")
+        self.assertEqual(match("По счетам 42, 9", "70")["unresolved_references"], ["9"])
+        self.assertEqual(match("По счету №42", "70", bills + [dict(bills[0], document_id=EVENT)])["status"], "review")
+        self.assertEqual(match("Оплата по договору №42", "70")["status"], "unmatched")
+        self.assertEqual(match("По счету №42", "70", [dict(bills[0], party_inn=INN)])["invoices"], [])
 
     async def test_xlsx_stock_and_csv_hr_crm(self):
         stock = self.folder / "stock.xlsx"

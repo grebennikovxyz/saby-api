@@ -23,6 +23,7 @@ import business
 import statement
 import business_reports
 import document_files
+import regulator
 import backup
 import account_views
 import monitor
@@ -107,7 +108,12 @@ REPORT_SCHEMA = schema({"inn": INN, "kpp": ORG_FILTER["kpp"], "date_from": DATE_
                         "page_size": {"type": "integer", "minimum": 1, "maximum": 50}, "cursor": REPORT_CURSOR},
                        ["inn", "date_from", "date_to"])
 EXPORT_PAGE = {"offset":PAGE, "limit":{"type":"integer","minimum":1,"maximum":500}}
+NOTICE_ID = {"inn": INN, "kpp": ORG_FILTER["kpp"], "document_id": UUID_S}
 OFFICE_TOOLS = {
+    "get_regulator_notice": ("Карточка входящего требования или письма по ИНН и UUID. Состояние, срок ответа, события и список вложений.",
+                             schema(NOTICE_ID, ["inn", "document_id"])),
+    "get_regulator_file": ("Получить выбранное вложение карточки госоргана в текущем чате. Для локальной расшифровки требуется явный запрос и настроенный сертификат.",
+                           schema({**NOTICE_ID, "attachment_id": UUID_S, "decrypt": BOOL}, ["inn", "document_id", "attachment_id"])),
     "list_stock_documents": ("Поступления, реализации, перемещения, списания и инвентаризации в Saby за период.",
         schema({**EVENT_SCHEMA["properties"],"document_type":{"enum":list(documents.STOCK_TYPES)}}, ["inn","document_type","date_from","date_to"])),
     "get_stock_balances": ("Остатки товаров по складам из предоставленного отчёта XLSX/CSV.", schema({**EXPORT_PAGE,"warehouse":S,"item":S})),
@@ -119,7 +125,7 @@ OFFICE_TOOLS = {
     "list_bank_statements": ("Счета и периоды локально предоставленных банковских выписок 1CClientBankExchange.", schema({})),
     "get_bank_statement": ("Остатки на начало и конец выбранного дня и операции из проверенной выписки.",
                            schema({"account": {"type":"string","pattern":"^[0-9]{20}$"}, "as_of": DATE_ISO}, ["account","as_of"])),
-    "reconcile_bank_payments": ("Предложить счета ЭДО для оплат за день по ИНН, номеру и сумме.",
+    "reconcile_bank_payments": ("Сверить выписку со счетами по направлению, ИНН и номерам в назначении. Показывает полную, возможную частичную и сводную оплату.",
         schema({"account":{"type":"string","pattern":"^[0-9]{20}$"}, "as_of":DATE_ISO, "inn":INN, "kpp":ORG_FILTER["kpp"],
                 "date_from":DATE_ISO,"date_to":DATE_ISO}, ["account","as_of","inn","date_from","date_to"])),
     "list_edo_files": ("Файлы и подписи в архиве последней редакции документа ЭДО и контрольная сумма.",
@@ -196,6 +202,8 @@ async def invoke(name: str, args: dict, client: SabyClient):
             return await document_files.read(client,args,listing=name=="list_edo_files")
         if name == "list_regulator_notices":
             return await documents.reporting_events(client, args, notices_only=True)
+        if name in ("get_regulator_notice", "get_regulator_file"):
+            return await regulator.read(client, args, with_file=name == "get_regulator_file")
         if name == "list_reporting_events":
             return await documents.reporting_events(client, args)
         if name == "list_warehouses":

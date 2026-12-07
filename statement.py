@@ -193,6 +193,66 @@ def statement(account, as_of):
     return result
 
 
+# In free text a number counts only after a bill reference or in its continued list.
+BILL_LABEL = re.compile(r"\bсч[её]т(?:ам|ов|у|а|ы)?\b(?!-)\s*(?:на\s+оплату\s*)?", re.I)
+BILL_NUMBER = re.compile(r"(?:№\s*|N(?:o\.?)?\s*(?=\d))?([\w]+(?:[./-][\w]+)*)(?![\w/-])", re.I)
+BILL_NEXT = re.compile(r"\s*(?:от\s+\d{1,2}\.\d{1,2}\.\d{2,4}\b\s*)?(?:,\s*|;\s*|\s*\bи\b\s*)", re.I)
+
+
+def bill_references(purpose, known_numbers):
+    numbers = []
+    for label in BILL_LABEL.finditer(purpose):
+        pos = label.end()
+        while match := BILL_NUMBER.match(purpose, pos):
+            number = match[1].casefold()
+            if (not any(c.isdigit() for c in number) and number not in known_numbers
+                    and not match[0].startswith("№")):
+                break
+            tail = purpose[match.end():]
+            # A list separator followed by a monetary amount is not another invoice number.
+            if pos != label.end() and re.match(r"\s*(?:руб\b|рубл|₽|%)", tail, re.I):
+                break
+            if number not in numbers:
+                numbers.append(number)
+            sep = BILL_NEXT.match(purpose, match.end())
+            if not sep:
+                break
+            pos = sep.end()
+    return numbers
+
+
+def match_bills(payment, bills):
+    by_number = {}
+    for bill in bills:
+        if bill["party_inn"] and bill["party_inn"] == payment["party_inn"]:
+            by_number.setdefault(bill["number"].casefold(), []).append(bill)
+    refs = bill_references(payment["purpose"], by_number)
+    candidates = []
+    unresolved = []
+    for ref in refs:
+        hits = by_number.get(ref, [])
+        if len(hits) != 1:
+            unresolved.append(ref)
+        candidates.extend(hits)
+    paid = money(payment["amount"])
+    public = [{"document_id": b["document_id"], "number": b["number"], "face_amount": format(b["amount"], ".2f")}
+              for b in candidates]
+    match = {"status": "unmatched", "invoices": public, "unresolved_references": unresolved}
+    if unresolved:
+        match["status"] = "review"
+    elif candidates:
+        face = sum(b["amount"] for b in candidates)
+        if paid == face:
+            match["status"] = "full" if len(candidates) == 1 else "group_total"
+        elif len(candidates) == 1 and 0 < paid < face:
+            match["status"] = "partial"
+        else:
+            match["status"] = "review"
+        match["referenced_total"] = format(face, ".2f")
+        match["payment_minus_face"] = format(paid - face, ".2f")
+    return match
+
+
 async def reconcile(client, args):
     bank = statement(args["account"], args["as_of"])
     if bank["payments"] and bank["account_owner_inns"] != [args["inn"]]:
@@ -217,20 +277,25 @@ async def reconcile(client, args):
                         "Реестр счетов вернул повтор или строку без идентификатора."
                     )
                 seen.add(uid)
+                owner = documents.party_fields(row.get("НашаОрганизация") or {})
+                if owner.get("ИНН") != args["inn"] or (args.get("kpp") and owner.get("КПП") != args["kpp"]):
+                    raise SabyError("Saby не подтвердил принадлежность счёта выбранной организации.")
                 party = documents.party_fields(row.get("Контрагент") or {})
                 try:
                     amount = money(row.get("Сумма"))
                 except (ValueError, InvalidOperation):
                     continue
-                docs[direction].append(
-                    (party.get("ИНН"), amount, row.get("Номер"), uid)
-                )
+                if row.get("Номер"):
+                    docs[direction].append({"party_inn": party.get("ИНН"), "amount": amount,
+                                            "number": str(row["Номер"]), "document_id": uid})
             if not more:
                 break
             page += 1
     for row in bank["payments"]:
         candidates = []
-        for inn, amount, num, uid in docs[row["direction"]]:
+        bills = docs[row["direction"]]
+        for bill in bills:
+            inn, amount, num, uid = bill["party_inn"], bill["amount"], bill["number"], bill["document_id"]
             if (
                 not num
                 or not inn
@@ -248,7 +313,8 @@ async def reconcile(client, args):
             ):
                 candidates.append({"document_id": uid, "number": num})
         row["invoice_candidates"] = candidates
+        row["invoice_match"] = match_bills(row, bills)
     bank["matching_basis"] = (
-        "Совпадение направления, ИНН, суммы и номера счёта в назначении. Частичные и сводные оплаты требуют отдельной сверки."
+        "Номера счетов в назначении, направление, ИНН контрагента и сумма. Разница рассчитана от номинала счетов. Более ранние оплаты и остаток долга не учтены."
     )
     return bank

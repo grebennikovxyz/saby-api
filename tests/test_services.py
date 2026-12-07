@@ -88,7 +88,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reporting_continuation_and_event_metadata(self):
         event = {"Идентификатор": EVENT, "ДатаВремя": "02.11.2026 10:00:02", "Название": "Доставка", "Вложение": [{"Ссылка": "private"}]}
-        self.result = {"Документ": [{"Идентификатор": DOC, "Состояние": {"Название": "Отправлен"}, "Событие": [event]}], "Навигация": {"ЕстьЕще": "Да"}}
+        self.result = {"Документ": [{"Идентификатор": DOC, "НашаОрганизация": {"СвЮЛ": {"ИНН": ORG["inn"], "КПП": ORG["kpp"]}},
+                                    "Состояние": {"Название": "Отправлен"}, "Событие": [event]}], "Навигация": {"ЕстьЕще": "Да"}}
         page = await self.run_tool("list_reporting_events", PERIOD)
         self.assertNotIn("private", str(page))
         self.assertEqual(page["items"][0]["status"], "Отправлен")
