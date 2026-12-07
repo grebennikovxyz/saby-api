@@ -25,7 +25,7 @@ jobs:
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP "saby-release"
-          Expand-Archive dist/saby-presto-latest.zip -DestinationPath $target
+          Expand-Archive dist/saby-mcp-latest.zip -DestinationPath $target
           uv run --frozen python -B smoke_package.py $target
       - uses: actions/upload-artifact@v4
         with:
@@ -49,5 +49,6 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          cmp "dist/saby-presto-$version.zip" dist/saby-presto-latest.zip
-          gh release create "$TAG" "dist/saby-presto-$version.zip" dist/saby-presto-latest.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Saby MCP $version" --generate-notes
+          cmp "dist/saby-mcp-$version.zip" dist/saby-mcp-latest.zip
+          cmp dist/saby-mcp-latest.zip dist/saby-presto-latest.zip
+          gh release create "$TAG" "dist/saby-mcp-$version.zip" dist/saby-mcp-latest.zip dist/saby-presto-latest.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Saby MCP $version" --generate-notes

@@ -1,16 +1,10 @@
 """Read accounting documents through the documented Saby JSON-RPC API."""
 from __future__ import annotations
 
-from datetime import date
-import json
+from datetime import date, datetime
 from typing import Any
 
-import httpx
-from client import SabyClient, SabyError
-
-URL = "https://online.sbis.ru/service/?srv=1"
-METHODS = {"СБИС.СписокДокументов", "СБИС.ПрочитатьДокумент", "СБИС.СписокДокументовПоСобытиям", "СБИС.СписокНашихОрганизаций"}
-
+from client import SabyClient, SabyError, rpc
 
 def redact(value: Any) -> Any:
     """Do not leak session IDs or short-lived access-bearing links into chat."""
@@ -19,29 +13,6 @@ def redact(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: redact(v) for k, v in value.items() if not k.startswith("Ссылка") and k != "ИдентификаторСеанса"}
     return value
-
-
-async def rpc(client: SabyClient, method: str, params: dict) -> Any:
-    if method not in METHODS:
-        raise SabyError("Метод документного API не разрешён.")
-    token = await client.get_token()
-    try:
-        response = await client.http.post(URL, headers={"X-SBISAccessToken": token, "Content-Type": "application/json-rpc;charset=utf-8"}, content=json.dumps({"jsonrpc": "2.0", "method": method, "params": params, "id": 1}, ensure_ascii=False).encode("utf-8"))
-    except httpx.HTTPError:
-        raise SabyError("Ошибка связи с документным API Saby.") from None
-    try:
-        data = response.json()
-    except ValueError:
-        raise SabyError(f"Документный API Saby вернул HTTP {response.status_code} и ответ не в формате JSON.") from None
-    if not isinstance(data, dict):
-        raise SabyError("Неверная структура ответа документного API Saby.")
-    if "error" in data:
-        error = data["error"]
-        code = error.get("code") if isinstance(error, dict) else None
-        raise SabyError(f"Документный API Saby вернул ошибку (HTTP {response.status_code}, код {code}). Проверьте права и тип документа.")
-    if not 200 <= response.status_code < 300 or "result" not in data:
-        raise SabyError(f"Документный API Saby не вернул результат (HTTP {response.status_code}).")
-    return redact(data["result"])
 
 
 def date_filter(value: str) -> str:
@@ -99,7 +70,7 @@ async def list_organizations(client: SabyClient, args: dict) -> dict:
 async def list_documents(client: SabyClient, args: dict) -> Any:
     filt = {**registry_filter(args), "Тип": args["document_type"]}
     result = await rpc(client, "СБИС.СписокДокументов", {"Фильтр": filt})
-    return {"source": "Saby Бухгалтерия: документный API", "filter": {"document_type": args["document_type"], "date_from": args["date_from"], "date_to": args["date_to"]}, "result": result, "note": "Одна страница; проверяйте Навигация.ЕстьЕще. ДокОтгрИсх включает не только розничные реализации. Сумма СменаККМ не доказана как выручка карточки смены."}
+    return {"source": "Saby Бухгалтерия: документный API", "filter": {"document_type": args["document_type"], "date_from": args["date_from"], "date_to": args["date_to"]}, "result": redact(result), "note": "Одна страница. Для продолжения проверьте Навигация.ЕстьЕще."}
 
 
 async def list_incoming(client: SabyClient, args: dict) -> dict:
@@ -130,4 +101,48 @@ async def event_registry(client: SabyClient, args: dict, registry: str) -> dict:
 
 async def read_document(client: SabyClient, args: dict) -> Any:
     result = await rpc(client, "СБИС.ПрочитатьДокумент", {"Документ": {"Идентификатор": args["document_id"]}})
-    return {"source": "Saby Бухгалтерия: документный API", "result": result, "note": "Идентификаторы оснований и следствий можно прочитать отдельно. Доступные поля и суммы документа не обязательно равны карточке розничной смены."}
+    return {"source": "Saby Бухгалтерия: документный API", "result": redact(result), "note": "Связанные документы можно прочитать по их идентификаторам."}
+
+
+def report_time(value):
+    for pattern in ("%d.%m.%Y %H.%M.%S", "%d.%m.%Y %H:%M:%S"):
+        try:
+            return datetime.strptime(value, pattern)
+        except (TypeError, ValueError):
+            continue
+    raise SabyError("Некорректная дата события отчётности.")
+
+
+async def reporting_events(client: SabyClient, args: dict):
+    filt = registry_filter(args)
+    start = report_time(filt.pop("ДатаС") + " 00.00.00")
+    end = report_time(filt.pop("ДатаПо") + " 23.59.59")
+    cursor = args.get("cursor")
+    if cursor:
+        start_at = report_time(cursor["event_at"])
+        if not start <= start_at <= end:
+            raise SabyError("Курсор события находится вне запрошенного периода.")
+        start = start_at
+        filt.update({"ИдентификаторСобытия": cursor["event_id"], "ИдентификаторДокумента": cursor["document_id"]})
+    filt.update({"Навигация": {"РазмерСтраницы": str(args.get("page_size", 20))},
+                 "ДатаВремяС": start.strftime("%d.%m.%Y %H.%M.%S"), "ДатаВремяПо": end.strftime("%d.%m.%Y %H.%M.%S"),
+                 "ТолькоОтчетность": "Да", "ТолькоЭДО": "Нет"})
+    result = await rpc(client, "СБИС.СписокИзменений", {"Фильтр": filt})
+    rows, more = page_rows(result, "Документ")
+    items = []
+    for row in rows:
+        events = row.get("Событие")
+        if not row.get("Идентификатор") or not isinstance(events, list) or not events:
+            raise SabyError("Saby вернул документ отчётности без идентификатора или событий.")
+        for event in events:
+            if not isinstance(event, dict) or not event.get("Идентификатор"):
+                raise SabyError("В истории отчётности отсутствует идентификатор события.")
+            when = report_time(event.get("ДатаВремя")).strftime("%d.%m.%Y %H.%M.%S")
+            items.append({"document_id": row["Идентификатор"], "title": row.get("Название"), "direction": row.get("Направление"),
+                          "status": (row.get("Состояние") or {}).get("Название"),
+                          "event_id": event["Идентификатор"], "event_at": when, "event": event.get("Название"),
+                          "group": (event.get("Группа") or {}).get("Название")})
+    next_cursor = {k: items[-1][k] for k in ("document_id", "event_id", "event_at")} if more else None
+    if more and next_cursor == cursor:
+        raise SabyError("Saby повторил курсор событий отчётности.")
+    return {"items": items, "has_more": more, "next_cursor": next_cursor}

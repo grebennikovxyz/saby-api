@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from typing import Any
@@ -78,3 +79,41 @@ class SabyClient:
     async def close(self) -> None:
         if self.own_http:
             await self.http.aclose()
+
+
+# Fixed read-only methods. The numbered protocols use the general service route.
+RPC_PROTOCOLS = {
+    "СБИС.СписокДокументов": None, "СБИС.ПрочитатьДокумент": None,
+    "СБИС.СписокДокументовПоСобытиям": None, "СБИС.СписокНашихОрганизаций": None,
+    "СБИС.СписокСотрудников": None, "СБИС.СписокПодразделений": None,
+    "СБИС.СписокИзменений": None,
+    "sabyWarehouse.List": 5, "sabyWarehouse.Read": 5, "CRMLead.getLeadStatus": 6,
+}
+
+
+async def rpc(client: SabyClient, method: str, params: dict) -> Any:
+    if method not in RPC_PROTOCOLS:
+        raise SabyError("Метод API Saby не разрешён.")
+    protocol = RPC_PROTOCOLS[method]
+    url = "https://online.sbis.ru/service/" if protocol else "https://online.sbis.ru/service/?srv=1"
+    payload = {"jsonrpc": "2.0", "method": method, "params": params, "id": 1}
+    if protocol:
+        payload["protocol"] = protocol
+    token = await client.get_token()
+    try:
+        response = await client.http.post(url, headers={"X-SBISAccessToken": token, "Content-Type": "application/json-rpc;charset=utf-8"}, content=json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    except httpx.HTTPError:
+        raise SabyError("Ошибка связи с API Saby.") from None
+    try:
+        data = response.json()
+    except ValueError:
+        raise SabyError(f"API Saby вернул HTTP {response.status_code} и ответ не в формате JSON.") from None
+    if not isinstance(data, dict):
+        raise SabyError("Неверная структура ответа API Saby.")
+    if "error" in data:
+        error = data["error"]
+        code = error.get("code") if isinstance(error, dict) and isinstance(error.get("code"), int) else None
+        raise SabyError(f"API Saby вернул ошибку (HTTP {response.status_code}, код {code}). Проверьте права на запрошенный раздел.")
+    if not 200 <= response.status_code < 300 or "result" not in data:
+        raise SabyError(f"API Saby не вернул результат (HTTP {response.status_code}).")
+    return data["result"]

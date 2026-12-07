@@ -21,6 +21,8 @@ async def main(live):
         listing = await session.list_tools()
         names = {tool.name for tool in listing.tools}
         expected = {"list_points", "list_menu", "create_booking", "list_organizations", "list_incoming_documents",
+                    "list_reporting_events", "list_warehouses", "get_warehouse", "get_crm_lead_status",
+                    "list_employees", "list_departments", "list_catalog", "list_service_staff", "get_service_availability",
                     "list_sent_documents", "list_counterparty_responses", "get_report_calendar", "get_bank_balances", "get_notifications"}
         if not expected.issubset(names):
             raise SystemExit("В списке MCP отсутствуют ожидаемые инструменты.")
@@ -36,6 +38,7 @@ async def main(live):
             print(f"{name}: OK")
             return data
 
+        await read("setup_saby", {})
         await read("list_organizations", {"page_size": 1})
         today = date.today()
         period = {"date_from": (today - timedelta(days=6)).isoformat(), "date_to": today.isoformat(), "page_size": 1}
@@ -43,7 +46,7 @@ async def main(live):
             await read(name, period)
         if env.get("SABY_POINT_ID") and env.get("SABY_PRICE_LIST_ID"):
             point, price = int(env["SABY_POINT_ID"]), int(env["SABY_PRICE_LIST_ID"])
-            await read("setup_saby", {})
+            await read("setup_saby", {"section": "retail"})
             await read("list_points", {"pointId": point, "pageSize": 1})
             await read("list_price_lists", {"pointId": point, "actualDate": today.strftime("%d.%m.%Y 12:00:00"), "pageSize": 1})
             await read("list_menu", {"pointId": point, "priceListId": price, "pageSize": 1})

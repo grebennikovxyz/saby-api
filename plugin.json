@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "author": {"name": "Anton Grebennikov"},
-  "description": "Неофициальный MCP для Presto, ЭДО, календаря отчетности и банковских счетов Saby.",
+  "description": "Saby MCP для бухгалтерии, отчётности, ЭДО, кадров, складов, CRM, торговли и услуг.",
   "name": "saby-presto",
-  "version": "0.5.1"
+  "version": "0.6.0"
 }

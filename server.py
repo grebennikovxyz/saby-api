@@ -1,4 +1,4 @@
-"""Local MCP server for Saby Presto. No arbitrary API proxy is exposed."""
+"""Local MCP server for Saby business services. No arbitrary API proxy is exposed."""
 from __future__ import annotations
 
 import asyncio
@@ -19,6 +19,7 @@ from client import SabyClient, SabyError
 import ledger
 import ofd
 import documents
+import business
 import account_views
 import monitor
 
@@ -65,15 +66,22 @@ READS = {
     "get_order_state": ("Статус заказа или брони и оплаты по UUID Saby.", "/order/{externalId}/state", schema({"externalId": UUID_S}, ["externalId"])),
 }
 
+# Retail and Saby Clients share the catalogue endpoint with Presto.
+READS["list_catalog"] = ("Каталог товаров и услуг точки, цены, штрихкоды и остатки из прайса.", *READS["list_menu"][1:])
+ID_LIST = {"type": "array", "items": ID, "minItems": 1, "maxItems": 100, "uniqueItems": True}
+SERVICE_PAGE = {"pointId": ID, "nomenclatures": ID_LIST, "page": PAGE, "pageSize": {"type": "integer", "minimum": 1, "maximum": 100}}
+READS["list_service_staff"] = ("Специалисты Saby Clients по точке и выбранным услугам.",
+                              "/master/list", schema(SERVICE_PAGE, ["pointId", "nomenclatures"]))
+READS["get_service_availability"] = ("Окна записи специалистов Saby Clients. Время указано в минутах от начала местных суток.",
+                                     "/master/calendar", schema({**SERVICE_PAGE, "masters": ID_LIST}, ["pointId", "masters"]))
+
 COMMON = {"request_id": UUID_S, "pointId": ID, "customer": CUSTOMER, "datetime": DATETIME, "comment": S}
 WRITES = {
     "create_delivery_order": ("Создать заказ на доставку или самовывоз по прямому поручению. Требуется SABY_ENABLE_WRITES=1; повтор использует тот же request_id.", schema({**COMMON, "nomenclatures": {"type": "array", "minItems": 1, "maxItems": 100, "items": ITEM}, "delivery": DELIVERY}, ["request_id", "pointId", "customer", "datetime", "nomenclatures", "delivery"]), "delivery"),
     "create_booking": ("Создать бронь по прямому поручению. Требуется SABY_ENABLE_WRITES=1; повтор использует тот же request_id.", schema({**COMMON, "booking": BOOKING, "nomenclatures": {"type": "array", "maxItems": 100, "items": ITEM}}, ["request_id", "pointId", "customer", "datetime", "booking"]), "restaurant"),
 }
 
-TOOLS = [Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, _, spec) in READS.items()]
-TOOLS += [Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)) for name, (desc, spec, _) in WRITES.items()]
-TOOLS.append(Tool(name="setup_saby", description="Проверить настройку сервисной авторизации и вывести шаги подключения; не показывает секреты.", input_schema=schema({}), annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True)))
+SETUP_SCHEMA = schema({"section": {"enum": ["organizations", "retail"], "description": "Дополнительно проверить доступ к организациям или точкам продаж."}})
 INN = {"type": "string", "pattern": r"^(?:[0-9]{10}|[0-9]{12})$"}
 REG_ID = {"type": "string", "pattern": r"^[0-9]{1,32}$", "description": "Регистрационный номер ККТ строкой, включая ведущие нули."}
 OFD_TIME = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$", "description": "Местное время ККТ; YYYY-MM-DDTHH:MM:SS."}
@@ -81,18 +89,27 @@ OFD_TOOLS = {
     "list_ofd_cash_registers": ("Список ККТ организации через API Saby ОФД. Нужны отдельно настроенные SABY_OFD_LOGIN и SABY_OFD_PASSWORD.", schema({"inn": INN, "status": {"enum": [0, 2, 3]}}, ["inn"])),
     "get_cash_shifts": ("Фискальные смены и итоги за период до 7 дней по одной или всем активным ККТ организации через API ОФД. Нужна отдельная авторизация ОФД; нефискальные оплаты Presto могут отличаться.", schema({"inn": INN, "regId": REG_ID, "dateFrom": OFD_TIME, "dateTo": OFD_TIME, "accounting": {"enum": ["byOpen", "byClose"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "startId": PAGE}, ["inn", "dateFrom", "dateTo"])),
 }
-TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, spec) in OFD_TOOLS.items())
 DOC_TOOLS = {
-    "list_accounting_documents": ("Список документов Saby Бухгалтерии по типу и дате: СменаККМ, ДокОтгрИсх, приходные и расходные ордера, кассовая книга. Сумма документа не обязательно является выручкой карточки смены.", schema({"document_type": {"enum": ["СменаККМ", "ДокОтгрИсх", "ПриходныйОрдер", "РасходныйОрдер", "КассовыйДень"]}, "date_from": {"type": "string", "format": "date"}, "date_to": {"type": "string", "format": "date"}, "inn": INN, "kpp": {"type": "string", "pattern": r"^[0-9]{9}$"}, "page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 200}}, ["document_type", "date_from", "date_to"])),
+    "list_accounting_documents": ("Документы Бухгалтерии за период по организации: авансовые отчёты, реализации, кассовые ордера, кассовая книга и смены.", schema({"document_type": {"enum": ["СменаККМ", "ДокОтгрИсх", "АвансОтчет", "ПриходныйОрдер", "РасходныйОрдер", "КассовыйДень"]}, "date_from": {"type": "string", "format": "date"}, "date_to": {"type": "string", "format": "date"}, "inn": INN, "kpp": {"type": "string", "pattern": r"^[0-9]{9}$"}, "page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 200}}, ["document_type", "date_from", "date_to"])),
     "read_accounting_document": ("Прочитать документ Бухгалтерии по его UUID, включая связи с основанием и последующими документами. Ссылки на файлы и данные сессии не возвращаются.", schema({"document_id": UUID_S}, ["document_id"])),
 }
-TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, spec) in DOC_TOOLS.items())
-
 DATE_ISO = {"type": "string", "format": "date"}
 ORG_FILTER = {"inn": INN, "kpp": {"type": "string", "pattern": "^[0-9]{9}$"},
               "page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 200}}
 EVENT_SCHEMA = schema({**ORG_FILTER, "date_from": DATE_ISO, "date_to": DATE_ISO}, ["date_from", "date_to"])
+REPORT_CURSOR = schema({"event_id": UUID_S, "document_id": UUID_S, "event_at": {"type": "string", "maxLength": 19}},
+                       ["event_id", "document_id", "event_at"])
+REPORT_SCHEMA = schema({"inn": INN, "kpp": ORG_FILTER["kpp"], "date_from": DATE_ISO, "date_to": DATE_ISO,
+                        "page_size": {"type": "integer", "minimum": 1, "maximum": 50}, "cursor": REPORT_CURSOR},
+                       ["inn", "date_from", "date_to"])
 OFFICE_TOOLS = {
+    "list_reporting_events": ("События сдачи отчётности и обмена с госорганами за период. Для следующей страницы передайте next_cursor.", REPORT_SCHEMA),
+    "list_warehouses": ("Справочник доступных складов и организаций, которым они принадлежат.",
+                        schema({"page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 100}})),
+    "get_warehouse": ("Карточка склада с адресом и кодом по UUID.", schema({"warehouse_id": UUID_S}, ["warehouse_id"])),
+    "get_crm_lead_status": ("Состояние сделки Saby CRM и последний комментарий по UUID сделки.", schema({"lead_id": UUID_S}, ["lead_id"])),
+    "list_employees": ("Справочник сотрудников выбранной организации, ФИО, должность и подразделение.", schema(ORG_FILTER, ["inn"])),
+    "list_departments": ("Подразделения выбранной организации и их родительские разделы.", schema(ORG_FILTER, ["inn"])),
     "list_organizations": ("Свои организации и ИП в приложении Saby, реквизиты и признак подключения к ЭДО.", schema(ORG_FILTER)),
     "list_incoming_documents": ("Реестр входящих ЭДО по дате получения, организации и странице.", EVENT_SCHEMA),
     "list_sent_documents": ("Отправленные документы ЭДО, получатель, дата события и статус.", EVENT_SCHEMA),
@@ -103,13 +120,27 @@ OFFICE_TOOLS = {
     "get_notifications": ("Уведомления текущего локального профиля после номера after. Возвращает курсор и результат последних проверок.",
                           schema({"after": PAGE, "limit": {"type": "integer", "minimum": 1, "maximum": 200}})),
 }
+TOOLS = [Tool(name="setup_saby", description="Проверить настройку сервисной авторизации и вывести шаги подключения; не показывает секреты.", input_schema=SETUP_SCHEMA, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))]
 TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
              for name, (desc, spec) in OFFICE_TOOLS.items())
-
+TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, spec) in DOC_TOOLS.items())
+TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, spec) in OFD_TOOLS.items())
+TOOLS += [Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, _, spec) in READS.items()]
+TOOLS += [Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)) for name, (desc, spec, _) in WRITES.items()]
 
 async def invoke(name: str, args: dict, client: SabyClient):
     if name in OFFICE_TOOLS:
         Draft202012Validator(OFFICE_TOOLS[name][1], format_checker=FormatChecker()).validate(args)
+        if name == "list_reporting_events":
+            return await documents.reporting_events(client, args)
+        if name == "list_warehouses":
+            return await business.list_warehouses(client, args)
+        if name == "get_warehouse":
+            return await business.get_warehouse(client, args)
+        if name == "get_crm_lead_status":
+            return await business.get_crm_lead_status(client, args)
+        if name in ("list_employees", "list_departments"):
+            return await business.hr_directory(client, args, employees=name == "list_employees")
         if name == "list_incoming_documents":
             return await documents.list_incoming(client, args)
         if name == "list_organizations":
@@ -139,9 +170,17 @@ async def invoke(name: str, args: dict, client: SabyClient):
         finally:
             await api.close()
     if name == "setup_saby":
-        Draft202012Validator(schema({})).validate(args)
-        result = await client.request("GET", "/point/list", params={"pageSize": 1})
-        return {"status": "connected", "message": "Авторизация и чтение точек проверены. Для работы выберите точку и прайс.", "points_visible": len(result.get("salesPoints", [])), "help": "https://saby.ru/help/integration/api/auth/service/", "writes_enabled": os.getenv("SABY_ENABLE_WRITES") == "1"}
+        Draft202012Validator(SETUP_SCHEMA).validate(args)
+        await client.get_token()
+        result = {"status": "connected", "message": "Сервисная авторизация Saby работает. Для выбора организации вызовите list_organizations.",
+                  "help": "https://saby.ru/help/integration/api/auth/service/", "writes_enabled": os.getenv("SABY_ENABLE_WRITES") == "1"}
+        if args.get("section") == "organizations":
+            page = await documents.list_organizations(client, {"page_size": 1})
+            result["organizations_visible"] = len(page["items"])
+        elif args.get("section") == "retail":
+            page = await client.request("GET", "/point/list", params={"pageSize": 1})
+            result.update(points_visible=len(page["salesPoints"]), message="Доступ к реестру точек проверен. Выберите точку через list_points.")
+        return result
     if name in READS:
         _, path, spec = READS[name]
         Draft202012Validator(spec, format_checker=FormatChecker()).validate(args)
@@ -268,7 +307,7 @@ async def feed_lifespan(server):
             await task
 
 
-server = Server("saby-presto", lifespan=feed_lifespan, on_list_tools=list_tools, on_call_tool=call_tool,
+server = Server("saby", title="Saby MCP", description="Бухгалтерия, отчётность, ЭДО, кадры, склады, CRM, торговля и услуги.", lifespan=feed_lifespan, on_list_tools=list_tools, on_call_tool=call_tool,
                 on_list_resources=list_resources, on_read_resource=read_resource, on_subscribe_resource=subscribe,
                 on_unsubscribe_resource=unsubscribe, on_subscriptions_listen=ListenHandler(bus))
 

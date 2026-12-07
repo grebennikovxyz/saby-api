@@ -1,10 +1,10 @@
 {
   "name": "saby-presto",
-  "version": "0.5.1",
-  "description": "Неофициальный MCP для Saby Presto, ЭДО и Бухгалтерии.",
+  "version": "0.6.0",
+  "description": "Saby MCP для бухгалтерии, отчётности, ЭДО, кадров, складов, CRM, торговли и услуг.",
   "author": {"name": "Anton Grebennikov"},
   "skills": "./skills",
   "mcpServers": "./mcp.json",
   "requires_local_executor": true,
-  "interface": {"displayName": "Saby Presto", "shortDescription": "Presto, входящие, отчетность и банковские счета", "category": "Productivity", "developerName": "Anton Grebennikov", "defaultPrompt": ["Показать входящие документы", "Что пора сдавать?", "Показать остатки по счетам"]}
+  "interface": {"displayName": "Saby MCP", "shortDescription": "Бухгалтерия, отчётность, кадры, склады, CRM и торговля", "category": "Productivity", "developerName": "Anton Grebennikov", "defaultPrompt": ["Показать входящие документы", "Что пора сдавать?", "Показать остатки по счетам"]}
 }
