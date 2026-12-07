@@ -1,0 +1,53 @@
+name: Tests and package
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+      UV_PYTHON: '3.13'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv lock --check
+      - run: uv run --frozen python -B -m unittest discover -s tests -v
+      - run: uv run --frozen python -B smoke.py
+      - run: uv run --frozen python -B package.py
+      - name: Start MCP from the archive
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "saby-release"
+          Expand-Archive dist/saby-presto-latest.zip -DestinationPath $target
+          uv run --frozen python -B smoke_package.py $target
+      - uses: actions/upload-artifact@v4
+        with:
+          name: saby-package
+          path: dist/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: saby-package
+          path: dist
+      - name: Publish ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          cmp "dist/saby-presto-$version.zip" dist/saby-presto-latest.zip
+          gh release create "$TAG" "dist/saby-presto-$version.zip" dist/saby-presto-latest.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Saby MCP $version" --generate-notes
