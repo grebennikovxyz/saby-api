@@ -17,7 +17,7 @@ import httpx
 
 from account_views import MOSCOW, profile_root, report_calendar
 from client import SabyClient, SabyError
-from documents import list_incoming
+from documents import list_incoming, reporting_events
 
 
 def profile():
@@ -84,6 +84,39 @@ async def collect_incoming(db, client, inn, org, now):
         start = end + timedelta(days=1)
 
 
+async def collect_regulators(db, client, inn, org, now):
+    today = now.date()
+    last = setting(db, "regulator_date")
+    start = date.fromisoformat(last) - timedelta(days=1) if last else today - timedelta(days=6)
+    while start <= today:
+        end = min(start + timedelta(days=6), today)
+        args = {"inn": inn, "date_from": start.isoformat(), "date_to": end.isoformat(), "page_size": 50}
+        seen = set()
+        while True:
+            page = await reporting_events(client, args, notices_only=True)
+            with db:
+                for item in page["items"]:
+                    if item["organization"].get("ИНН") != inn:
+                        raise SabyError("Не подтверждена организация документа госоргана.")
+                    kind = "Требование ФНС" if item["notice_kind"] == "fns_demand" else "Письмо госоргана"
+                    sender = item["sender"].get("Название") or item["sender"].get("НазваниеПолное") or "не указан"
+                    due = item["response_due"] or "уточните в документе"
+                    text = (f"{org} · {kind}\n{item['title'] or kind}\nОтправитель: {sender}\n"
+                            f"Событие: {item['event_at']} · {item['status'] or 'статус не указан'}\nСрок ответа: {due}\nДокумент: {item['document_id']}")
+                    add_event(db, "regulator:" + item["document_id"], "regulator", text, now)
+            if not page["has_more"]:
+                break
+            cursor = page["next_cursor"]
+            signature = json.dumps(cursor, sort_keys=True)
+            if not cursor or signature in seen:
+                raise SabyError("Saby повторил страницу документов госорганов.")
+            seen.add(signature)
+            args["cursor"] = cursor
+        with db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES('regulator_date',?)", (end.isoformat(),))
+        start = end + timedelta(days=1)
+
+
 async def collect_reports(db, org, now):
     calendar = await report_calendar(org, now.date())
     with db:
@@ -144,7 +177,7 @@ async def deliver(db, http, include_reports):
             db.execute("BEGIN IMMEDIATE")
             now = int(time.time())
             row = db.execute("""SELECT id,text FROM feed WHERE active=1 AND sent=0 AND lease_until<=?
-                AND (kind='incoming' OR ?) ORDER BY id LIMIT 1""", (now, include_reports)).fetchone()
+                AND (kind IN ('incoming','regulator') OR ?) ORDER BY id LIMIT 1""", (now, include_reports)).fetchone()
             if not row:
                 return
             db.execute("UPDATE feed SET lease_until=? WHERE id=?", (now + 180, row[0]))
@@ -170,10 +203,12 @@ async def tick(telegram=False):
     try:
         with closing(database(scope)) as db:
             reports_ok = False
-            for kind in ("incoming", "reports"):
+            for kind in ("incoming", "regulators", "reports"):
                 try:
                     if kind == "incoming":
                         await collect_incoming(db, client, inn, org, now)
+                    elif kind == "regulators":
+                        await collect_regulators(db, client, inn, org, now)
                     else:
                         await collect_reports(db, org, now)
                         reports_ok = True

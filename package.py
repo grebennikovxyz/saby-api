@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parent
-files = [".codex-plugin/plugin.json", "plugin.json", "mcp.json", "pyproject.toml", "uv.lock", "client.py", "business.py", "documents.py", "ofd.py", "ledger.py", "server.py", "account_views.py", "account_view.js", "monitor.py", "skills/saby-presto/SKILL.md", "README.md", "ROADMAP.md", "LICENSE", "smoke.py"]
+files = [".codex-plugin/plugin.json", "plugin.json", "mcp.json", "pyproject.toml", "uv.lock", "client.py", "business.py", "document_files.py", "statement.py", "business_reports.py", "backup.py", "backup_sources.py", "documents.py", "ofd.py", "ledger.py", "server.py", "account_views.py", "account_view.js", "monitor.py", "skills/saby-presto/SKILL.md", "README.md", "BACKUPS.md", "ROADMAP.md", "LICENSE", "smoke.py"]
 dist = root / "dist"
 dist.mkdir(exist_ok=True)
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]

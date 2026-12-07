@@ -6,6 +6,10 @@ from typing import Any
 
 from client import SabyClient, SabyError, rpc
 
+ACCOUNT_TYPES = ("СменаККМ", "ДокОтгрИсх", "ДокОтгрВх", "СчетВх", "СчетИсх", "АвансОтчет", "ПриходныйОрдер", "РасходныйОрдер", "КассовыйДень")
+STOCK_TYPES = ("ДокОтгрВх", "ДокОтгрИсх", "ВнутрПрм", "АктСписания", "АктИнв")
+
+
 def redact(value: Any) -> Any:
     """Do not leak session IDs or short-lived access-bearing links into chat."""
     if isinstance(value, list):
@@ -113,7 +117,19 @@ def report_time(value):
     raise SabyError("Некорректная дата события отчётности.")
 
 
-async def reporting_events(client: SabyClient, args: dict):
+def regulator_kind(doc):
+    if doc.get("Направление") != "Входящий":
+        return None
+    ext = doc.get("Расширение") or {}
+    codes = {v for v in (doc.get("Тип"), doc.get("Подтип"), ext.get("ТипКомплекта"), ext.get("ПодТипКомплекта"), ext.get("ПодТип")) if isinstance(v, str)}
+    if any(v.split("/")[0] == "ИстребованиеФНС" or v in {"ОтчетФНС/1165013", "1165013", "ПрилТребНДС"} for v in codes):
+        return "fns_demand"
+    if "РассылкаЭО" in codes:
+        return "agency_letter"
+    return None
+
+
+async def reporting_events(client: SabyClient, args: dict, *, notices_only=False):
     filt = registry_filter(args)
     start = report_time(filt.pop("ДатаС") + " 00.00.00")
     end = report_time(filt.pop("ДатаПо") + " 23.59.59")
@@ -134,6 +150,22 @@ async def reporting_events(client: SabyClient, args: dict):
         events = row.get("Событие")
         if not row.get("Идентификатор") or not isinstance(events, list) or not events:
             raise SabyError("Saby вернул документ отчётности без идентификатора или событий.")
+        kind = regulator_kind(row)
+        state = (row.get("Состояние") or {}).get("Название")
+        reply = {"требует ответа":"needs_response", "ожидает ответа":"needs_response",
+                 "ответ отправлен":"sent", "ответ принят":"sent"}.get(str(state).casefold(), "unknown")
+        deadline = (row.get("Расширение") or {}).get("СрокОтвета")
+        if isinstance(deadline, str):
+            try:
+                deadline = datetime.strptime(deadline, "%d.%m.%Y").date().isoformat()
+            except ValueError:
+                deadline = None
+        else:
+            deadline = None
+        counterparty = row.get("Контрагент") or {}
+        sender = party_fields(counterparty)
+        if not sender and isinstance(counterparty.get("Описание"), str):
+            sender = {"Название": counterparty["Описание"]}
         for event in events:
             if not isinstance(event, dict) or not event.get("Идентификатор"):
                 raise SabyError("В истории отчётности отсутствует идентификатор события.")
@@ -141,8 +173,13 @@ async def reporting_events(client: SabyClient, args: dict):
             items.append({"document_id": row["Идентификатор"], "title": row.get("Название"), "direction": row.get("Направление"),
                           "status": (row.get("Состояние") or {}).get("Название"),
                           "event_id": event["Идентификатор"], "event_at": when, "event": event.get("Название"),
-                          "group": (event.get("Группа") or {}).get("Название")})
+                          "group": (event.get("Группа") or {}).get("Название"),
+                          "notice_kind": kind, "organization": party_fields(row.get("НашаОрганизация") or {}),
+                          "sender": sender, "document_due": row.get("Срок") or None,
+                          "response_due": deadline, "reply_status": reply})
     next_cursor = {k: items[-1][k] for k in ("document_id", "event_id", "event_at")} if more else None
     if more and next_cursor == cursor:
         raise SabyError("Saby повторил курсор событий отчётности.")
+    if notices_only:
+        items = [item for item in items if item["notice_kind"] and (not args.get("reply_status") or item["reply_status"] == args["reply_status"])]
     return {"items": items, "has_more": more, "next_cursor": next_cursor}

@@ -20,6 +20,10 @@ import ledger
 import ofd
 import documents
 import business
+import statement
+import business_reports
+import document_files
+import backup
 import account_views
 import monitor
 
@@ -90,7 +94,7 @@ OFD_TOOLS = {
     "get_cash_shifts": ("Фискальные смены и итоги за период до 7 дней по одной или всем активным ККТ организации через API ОФД. Нужна отдельная авторизация ОФД; нефискальные оплаты Presto могут отличаться.", schema({"inn": INN, "regId": REG_ID, "dateFrom": OFD_TIME, "dateTo": OFD_TIME, "accounting": {"enum": ["byOpen", "byClose"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "startId": PAGE}, ["inn", "dateFrom", "dateTo"])),
 }
 DOC_TOOLS = {
-    "list_accounting_documents": ("Документы Бухгалтерии за период по организации: авансовые отчёты, реализации, кассовые ордера, кассовая книга и смены.", schema({"document_type": {"enum": ["СменаККМ", "ДокОтгрИсх", "АвансОтчет", "ПриходныйОрдер", "РасходныйОрдер", "КассовыйДень"]}, "date_from": {"type": "string", "format": "date"}, "date_to": {"type": "string", "format": "date"}, "inn": INN, "kpp": {"type": "string", "pattern": r"^[0-9]{9}$"}, "page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 200}}, ["document_type", "date_from", "date_to"])),
+    "list_accounting_documents": ("Документы Бухгалтерии за период по организации: авансовые отчёты, реализации, кассовые ордера, кассовая книга и смены.", schema({"document_type": {"enum": list(documents.ACCOUNT_TYPES)}, "date_from": {"type": "string", "format": "date"}, "date_to": {"type": "string", "format": "date"}, "inn": INN, "kpp": {"type": "string", "pattern": r"^[0-9]{9}$"}, "page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 200}}, ["document_type", "date_from", "date_to"])),
     "read_accounting_document": ("Прочитать документ Бухгалтерии по его UUID, включая связи с основанием и последующими документами. Ссылки на файлы и данные сессии не возвращаются.", schema({"document_id": UUID_S}, ["document_id"])),
 }
 DATE_ISO = {"type": "string", "format": "date"}
@@ -102,7 +106,29 @@ REPORT_CURSOR = schema({"event_id": UUID_S, "document_id": UUID_S, "event_at": {
 REPORT_SCHEMA = schema({"inn": INN, "kpp": ORG_FILTER["kpp"], "date_from": DATE_ISO, "date_to": DATE_ISO,
                         "page_size": {"type": "integer", "minimum": 1, "maximum": 50}, "cursor": REPORT_CURSOR},
                        ["inn", "date_from", "date_to"])
+EXPORT_PAGE = {"offset":PAGE, "limit":{"type":"integer","minimum":1,"maximum":500}}
 OFFICE_TOOLS = {
+    "list_stock_documents": ("Поступления, реализации, перемещения, списания и инвентаризации в Saby за период.",
+        schema({**EVENT_SCHEMA["properties"],"document_type":{"enum":list(documents.STOCK_TYPES)}}, ["inn","document_type","date_from","date_to"])),
+    "get_stock_balances": ("Остатки товаров по складам из предоставленного отчёта XLSX/CSV.", schema({**EXPORT_PAGE,"warehouse":S,"item":S})),
+    "list_leave_documents": ("Документы отпусков в Saby, отбор по дате документа.", schema(EVENT_SCHEMA["properties"], ["inn","date_from","date_to"])),
+    "get_staff_leave": ("Пересечение интервалов отпуска с периодом по предоставленной кадровой выгрузке.",
+                       schema({**EXPORT_PAGE,"date_from":DATE_ISO,"date_to":DATE_ISO},["date_from","date_to"])),
+    "find_crm_leads": ("Сделки контрагента из предоставленной выгрузки, по точному названию или ИНН.",
+                       schema({**EXPORT_PAGE,"party":S,"only_open":BOOL},["party"])),
+    "list_bank_statements": ("Счета и периоды локально предоставленных банковских выписок 1CClientBankExchange.", schema({})),
+    "get_bank_statement": ("Остатки на начало и конец выбранного дня и операции из проверенной выписки.",
+                           schema({"account": {"type":"string","pattern":"^[0-9]{20}$"}, "as_of": DATE_ISO}, ["account","as_of"])),
+    "reconcile_bank_payments": ("Предложить счета ЭДО для оплат за день по ИНН, номеру и сумме.",
+        schema({"account":{"type":"string","pattern":"^[0-9]{20}$"}, "as_of":DATE_ISO, "inn":INN, "kpp":ORG_FILTER["kpp"],
+                "date_from":DATE_ISO,"date_to":DATE_ISO}, ["account","as_of","inn","date_from","date_to"])),
+    "list_edo_files": ("Файлы и подписи в архиве последней редакции документа ЭДО и контрольная сумма.",
+                       schema({"document_id": UUID_S}, ["document_id"])),
+    "get_edo_file": ("Передать оригинальный ZIP или выбранный файл в текущую MCP-сессию. Для файла передайте index и file_sha256 из списка.",
+                     {**schema({"document_id":UUID_S,"index":PAGE,"file_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"archive_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}, ["document_id"]),
+                      "dependentRequired":{"index":["file_sha256"]}}),
+    "list_regulator_notices": ("Входящие требования ФНС и письма госорганов по событиям отчётности. Срок ответа только при явном указании источником.",
+        {**REPORT_SCHEMA,"properties":{**REPORT_SCHEMA["properties"],"reply_status":{"enum":["needs_response","sent","unknown"]}}}),
     "list_reporting_events": ("События сдачи отчётности и обмена с госорганами за период. Для следующей страницы передайте next_cursor.", REPORT_SCHEMA),
     "list_warehouses": ("Справочник доступных складов и организаций, которым они принадлежат.",
                         schema({"page": PAGE, "page_size": {"type": "integer", "minimum": 1, "maximum": 100}})),
@@ -120,7 +146,20 @@ OFFICE_TOOLS = {
     "get_notifications": ("Уведомления текущего локального профиля после номера after. Возвращает курсор и результат последних проверок.",
                           schema({"after": PAGE, "limit": {"type": "integer", "minimum": 1, "maximum": 200}})),
 }
+BACKUP_TOOLS = {
+    "get_backup_status": ("Настройка, точный путь, состав и последний результат ежемесячной копии.", schema({})),
+    "prepare_monthly_backup": ("Предложить копирование выбранных разделов. Покажите путь и состав и дождитесь согласия пользователя.",
+        schema({"history_from":DATE_ISO, "services": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"enum": list(backup.SERVICES)}},
+                "storage_folder": {"type": "string", "minLength": 1, "maxLength": 4096},
+                "lead_ids": {"type": "array", "items": UUID_S, "uniqueItems": True}}, ["services"])),
+    "confirm_monthly_backup": ("Создать папку и включить расписание по показанному плану после явного согласия пользователя.",
+        schema({"confirmation_id": S}, ["confirmation_id"])),
+    "disable_monthly_backup": ("Выключить будущие копии по просьбе пользователя с сохранением архивов.", schema({})),
+}
+
 TOOLS = [Tool(name="setup_saby", description="Проверить настройку сервисной авторизации и вывести шаги подключения; не показывает секреты.", input_schema=SETUP_SCHEMA, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))]
+TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=name=="get_backup_status", destructive_hint=False))
+             for name, (desc, spec) in BACKUP_TOOLS.items())
 TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
              for name, (desc, spec) in OFFICE_TOOLS.items())
 TOOLS.extend(Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)) for name, (desc, spec) in DOC_TOOLS.items())
@@ -129,8 +168,34 @@ TOOLS += [Tool(name=name, description=desc, input_schema=spec, annotations=ToolA
 TOOLS += [Tool(name=name, description=desc, input_schema=spec, annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)) for name, (desc, spec, _) in WRITES.items()]
 
 async def invoke(name: str, args: dict, client: SabyClient):
+    if name in BACKUP_TOOLS:
+        Draft202012Validator(BACKUP_TOOLS[name][1], format_checker=FormatChecker()).validate(args)
+        if name == "prepare_monthly_backup":
+            return backup.prepare(args)
+        if name == "confirm_monthly_backup":
+            return backup.confirm(args["confirmation_id"])
+        if name == "disable_monthly_backup":
+            return backup.disable()
+        return backup.status()
     if name in OFFICE_TOOLS:
         Draft202012Validator(OFFICE_TOOLS[name][1], format_checker=FormatChecker()).validate(args)
+        if name in ("list_stock_documents","list_leave_documents"):
+            return await documents.list_documents(client, {**args,"document_type":args.get("document_type","Отпуск")})
+        if name in ("get_stock_balances","get_staff_leave","find_crm_leads"):
+            if name == "get_staff_leave" and args["date_to"] < args["date_from"]:
+                raise SabyError("Конец периода раньше начала.")
+            table = {"get_stock_balances":"stock", "get_staff_leave":"leave", "find_crm_leads":"crm"}[name]
+            return business_reports.query(table,args)
+        if name == "list_bank_statements":
+            return statement.index()
+        if name == "get_bank_statement":
+            return statement.statement(**args)
+        if name == "reconcile_bank_payments":
+            return await statement.reconcile(client,args)
+        if name in ("list_edo_files","get_edo_file"):
+            return await document_files.read(client,args,listing=name=="list_edo_files")
+        if name == "list_regulator_notices":
+            return await documents.reporting_events(client, args, notices_only=True)
         if name == "list_reporting_events":
             return await documents.reporting_events(client, args)
         if name == "list_warehouses":
@@ -174,6 +239,10 @@ async def invoke(name: str, args: dict, client: SabyClient):
         await client.get_token()
         result = {"status": "connected", "message": "Сервисная авторизация Saby работает. Для выбора организации вызовите list_organizations.",
                   "help": "https://saby.ru/help/integration/api/auth/service/", "writes_enabled": os.getenv("SABY_ENABLE_WRITES") == "1"}
+        settings = backup.status()
+        result["monthly_backup"] = {"enabled": settings["enabled"], "default_folder": settings["default_folder"],
+                                    "choices": ["Папка на хосте", "Моё подключённое хранилище", "Пока пропустить"],
+                                    "next_tool": "get_backup_status"}
         if args.get("section") == "organizations":
             page = await documents.list_organizations(client, {"page_size": 1})
             result["organizations_visible"] = len(page["items"])
@@ -223,6 +292,8 @@ async def call_tool(ctx, params):
     client = SabyClient()
     try:
         result = await invoke(params.name, params.arguments or {}, client)
+        if isinstance(result, CallToolResult):
+            return result
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False, default=str))])
     except Exception as exc:
         if isinstance(exc, SabyError):
@@ -293,18 +364,19 @@ async def watch_feed(scope):
 
 @asynccontextmanager
 async def feed_lifespan(server):
+    tasks = [asyncio.create_task(backup.run_worker(True, source='agent'))]
     try:
         _, _, scope = monitor.profile()
     except SabyError:
-        yield {}
-        return
-    task = asyncio.create_task(watch_feed(scope))
+        pass
+    else:
+        tasks.append(asyncio.create_task(watch_feed(scope)))
     try:
         yield {}
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 server = Server("saby", title="Saby MCP", description="Бухгалтерия, отчётность, ЭДО, кадры, склады, CRM, торговля и услуги.", lifespan=feed_lifespan, on_list_tools=list_tools, on_call_tool=call_tool,
