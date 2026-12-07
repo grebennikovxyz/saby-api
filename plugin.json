@@ -3,5 +3,5 @@
   "author": {"name": "Anton Grebennikov"},
   "description": "Неофициальный MCP для Presto, ЭДО, календаря отчетности и банковских счетов Saby.",
   "name": "saby-presto",
-  "version": "0.5.0"
+  "version": "0.5.1"
 }

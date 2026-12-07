@@ -1,6 +1,6 @@
 [project]
 name = "saby-mcp"
-version = "0.5.0"
+version = "0.5.1"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "mcp==2.3.0",
