@@ -1,10 +1,10 @@
 # Saby API для MCP
 
 [![Boosty](https://img.shields.io/badge/Boosty-F15F2C?style=flat&logo=boosty&logoColor=white)](https://boosty.to/grebennikov.xyz/donate)
-[![Версия](https://img.shields.io/github/v/release/grebennikovxyz/saby-api?label=version&color=007ec6)](https://github.com/grebennikovxyz/saby-api/releases/latest)
-[![Лицензия Apache 2.0](https://img.shields.io/github/license/grebennikovxyz/saby-api?label=license&color=d4a600)](LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/grebennikovxyz/saby-api?style=social)](https://github.com/grebennikovxyz/saby-api/stargazers)
-[![Тесты и сборка](https://github.com/grebennikovxyz/saby-api/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/grebennikovxyz/saby-api/actions/workflows/verify.yml)
+[![Версия](https://img.shields.io/github/v/release/grebennikovxyz/saby-sbis-mcp?label=version&color=007ec6)](https://github.com/grebennikovxyz/saby-sbis-mcp/releases/latest)
+[![Лицензия Apache 2.0](https://img.shields.io/github/license/grebennikovxyz/saby-sbis-mcp?label=license&color=d4a600)](LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/grebennikovxyz/saby-sbis-mcp?style=social)](https://github.com/grebennikovxyz/saby-sbis-mcp/stargazers)
+[![Тесты и сборка](https://github.com/grebennikovxyz/saby-sbis-mcp/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/grebennikovxyz/saby-sbis-mcp/actions/workflows/verify.yml)
 
 Saby MCP подключает ассистента к кабинету организации или ИП. Спросите в чате, какие документы прислали поставщики, приняла ли инспекция отчёт или где находятся склады компании. Сервер запускается на компьютере пользователя или на машине шлюза. Доступные данные зависят от прав пользователя в Saby.
 
@@ -20,7 +20,7 @@ Saby MCP подключает ассистента к кабинету орга�
 
 Неофициальный проект под лицензией Apache 2.0.
 
-[Скачать ZIP последней версии](https://github.com/grebennikovxyz/saby-api/releases/latest/download/saby-mcp-latest.zip) · [Все выпуски](https://github.com/grebennikovxyz/saby-api/releases)
+[Скачать ZIP последней версии](https://github.com/grebennikovxyz/saby-sbis-mcp/releases/latest/download/saby-mcp-latest.zip) · [Все выпуски](https://github.com/grebennikovxyz/saby-sbis-mcp/releases)
 
 ## Ежемесячная копия
 
@@ -30,7 +30,7 @@ Saby MCP подключает ассистента к кабинету орга�
 
 Понадобится программа `uv`. Она устанавливает Python 3.13 и библиотеки нужных версий. Клиент должен уметь запускать локальные MCP-серверы через стандартный ввод и вывод (`stdio`). [Установка uv для Windows, macOS и Linux](https://docs.astral.sh/uv/getting-started/installation/)
 
-Распакуйте ZIP в постоянную папку, например `C:/MCP/saby-api`. Если предпочитаете Git, выполните `git clone https://github.com/grebennikovxyz/saby-api.git` и перейдите в каталог `saby-api`. Откройте терминал в папке с `server.py` и выполните команду.
+Распакуйте ZIP в постоянную папку, например `C:/MCP/saby-api`. Если предпочитаете Git, выполните `git clone https://github.com/grebennikovxyz/saby-sbis-mcp.git saby-api` и перейдите в каталог `saby-api`. Откройте терминал в папке с `server.py` и выполните команду.
 
 ```sh
 uv run --frozen python -B smoke.py
