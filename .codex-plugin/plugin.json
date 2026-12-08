@@ -1,6 +1,6 @@
 {
   "name": "saby-presto",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Saby MCP для бухгалтерии, отчётности, ЭДО, кадров, складов, CRM, торговли и услуг.",
   "author": {"name": "Anton Grebennikov"},
   "skills": "./skills",
