@@ -17,8 +17,18 @@ class SabyError(Exception):
     pass
 
 
+def app_id():
+    if value := os.environ.get("SABY_APP_CLIENT_ID"):
+        return value
+    if os.environ.get("SABY_APP_SECRET") or os.environ.get("SABY_SECRET_KEY"):
+        return ""
+    from connect_browser import session
+    return (session.stored() or {}).get("app_client_id", "")
+
+
 class SabyClient:
-    def __init__(self, http: httpx.AsyncClient | None = None):
+    def __init__(self, http: httpx.AsyncClient | None = None, *, service_credentials=None):
+        self.service_credentials = service_credentials
         self.http = http or httpx.AsyncClient(timeout=30, follow_redirects=False)
         self.own_http = http is None
         self.token: str | None = None
@@ -29,6 +39,10 @@ class SabyClient:
     def credentials() -> dict[str, str]:
         names = ("SABY_APP_CLIENT_ID", "SABY_APP_SECRET", "SABY_SECRET_KEY")
         missing = [key for key in names if not os.environ.get(key)]
+        if len(missing) == len(names):
+            from connect_browser import session
+            if stored := session.stored():
+                return stored
         if missing:
             raise SabyError("Не настроены переменные: " + ", ".join(missing))
         return {"app_client_id": os.environ[names[0]], "app_secret": os.environ[names[1]], "secret_key": os.environ[names[2]]}
@@ -38,7 +52,7 @@ class SabyClient:
             if self.token and time.monotonic() < self.token_until:
                 return self.token
             try:
-                response = await self.http.post(AUTH_URL, json=self.credentials())
+                response = await self.http.post(AUTH_URL, json=self.service_credentials or self.credentials())
             except httpx.HTTPError:
                 raise SabyError("Не удалось подключиться к серверу авторизации Saby.") from None
             if response.status_code != 200:

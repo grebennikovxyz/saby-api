@@ -1,5 +1,12 @@
 # Saby API для MCP
 
+## Подключение через каталог
+
+Откройте [инструкцию для saby-sbis-mcp](https://plugins.grebennikov.xyz/saby-sbis-mcp/) и подготовьте доступ в кабинете провайдера. В личном чате попросите подключить плагин. Агент вызывает `begin_plugin_connection` и показывает персональную ссылку. Откройте её, заполните форму и верните в этот чат зашифрованный код `GP1` для `finish_plugin_connection`. Время действия ссылки — 10 минут. Пароль, ключ и исходный код авторизации вводите только на соответствующем шаге в браузере.
+
+Версии в каналах публикации проверяет `check_plugin_updates`. Если источник установки неизвестен, выберите фактический канал из ответа. Для добровольного учёта первого запуска можно получить код визита в карточке и попросить агента вызвать `confirm_installation`. Передавайте `consent=true` только по согласию владельца.
+
+
 [![Boosty](https://img.shields.io/badge/Boosty-F15F2C?style=flat&logo=boosty&logoColor=white)](https://boosty.to/grebennikov.xyz/donate)
 [![Версия](https://img.shields.io/github/v/release/grebennikovxyz/saby-sbis-mcp?label=version&color=007ec6)](https://github.com/grebennikovxyz/saby-sbis-mcp/releases/latest)
 [![Лицензия Apache 2.0](https://img.shields.io/github/license/grebennikovxyz/saby-sbis-mcp?label=license&color=d4a600)](LICENSE)
