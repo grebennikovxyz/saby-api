@@ -19,11 +19,11 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 from account_views import MOSCOW, profile_root
 from backup_sources import SERVICES, collect
 from business_reports import TABLES, path_for
-from client import SabyClient, SabyError
+from client import SabyClient, SabyError, app_id
 
 
 def scope():
-    app = os.getenv("SABY_APP_CLIENT_ID", "")
+    app = app_id()
     if not app:
         raise SabyError(
             "Для настройки копий укажите приложение Saby в окружении профиля."
@@ -96,7 +96,7 @@ def destination(raw):
 
 
 def status():
-    configured = bool(os.getenv("SABY_APP_CLIENT_ID"))
+    configured = bool(app_id())
     result = {
         "enabled": False,
         "default_folder": str(destination(None)) if configured else None,
@@ -455,7 +455,7 @@ async def execute(cfg, due, instant):
 
 
 async def run_due():
-    if not os.getenv("SABY_APP_CLIENT_ID") or not db_path().is_file():
+    if not app_id() or not db_path().is_file():
         return {"status": "disabled"}
     with state() as db:
         active = load(db, "active")
@@ -479,7 +479,7 @@ async def run_due():
 async def run_worker(watch, source="host"):
     while True:
         try:
-            if os.getenv("SABY_APP_CLIENT_ID") and db_path().is_file():
+            if app_id() and db_path().is_file():
                 with state() as db, db:
                     if load(db, "active"):
                         save(db, "seen_" + source, now().isoformat(timespec="seconds"))

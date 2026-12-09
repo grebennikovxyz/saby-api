@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from plugin_catalog import catalog
 import json
 import os
 import sqlite3
@@ -244,7 +245,11 @@ async def invoke(name: str, args: dict, client: SabyClient):
             await api.close()
     if name == "setup_saby":
         Draft202012Validator(SETUP_SCHEMA).validate(args)
-        await client.get_token()
+        try:
+            await client.get_token()
+        except SabyError as error:
+            return {"status":"connection_required","message":str(error),"guide":catalog.guide,
+                    "next_tool":"begin_plugin_connection"}
         result = {"status": "connected", "message": "Сервисная авторизация Saby работает. Для выбора организации вызовите list_organizations.",
                   "help": "https://saby.ru/help/integration/api/auth/service/", "writes_enabled": os.getenv("SABY_ENABLE_WRITES") == "1"}
         settings = backup.status()
@@ -293,13 +298,32 @@ async def invoke(name: str, args: dict, client: SabyClient):
 
 
 async def list_tools(ctx, params):
-    return ListToolsResult(tools=TOOLS)
+    from browser_pairing import tool_specs
+    return ListToolsResult(tools=tool_specs() + catalog.lowlevel_tools() + TOOLS)
 
 
 async def call_tool(ctx, params):
+    if params.name in ("begin_plugin_connection", "finish_plugin_connection"):
+        from connect_browser import begin_plugin_connection, session
+        args = params.arguments or {}
+        if params.name == "begin_plugin_connection" and not args:
+            data = await asyncio.to_thread(begin_plugin_connection)
+        elif params.name == "finish_plugin_connection" and set(args) == {"code"} and isinstance(args["code"], str):
+            data = await asyncio.to_thread(session.finish_plugin_connection, args["code"])
+        else:
+            return CallToolResult(is_error=True, content=[TextContent(type="text", text="Проверьте параметры подключения.")])
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))])
+    if params.name in ("check_plugin_updates", "confirm_installation"):
+        try:
+            data = await asyncio.to_thread(catalog.dispatch, params.name, params.arguments or {})
+            return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))])
+        except Exception:
+            return CallToolResult(is_error=True, content=[TextContent(type="text", text="Проверьте параметры и состояние каталога.")])
     client = SabyClient()
     try:
         result = await invoke(params.name, params.arguments or {}, client)
+        if params.name == "setup_saby":
+            result.update(catalog.notice_fields())
         if isinstance(result, CallToolResult):
             return result
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False, default=str))])
@@ -393,6 +417,9 @@ server = Server("saby", title="Saby MCP", description="Бухгалтерия, �
 
 
 async def main():
+    from pathlib import Path
+    catalog.record_launch(bool(os.getenv("SABY_APP_CLIENT_ID")) or Path(os.environ.get("SABY_STATE_DIR") or Path.home() / ".saby-mcp").exists())
+    catalog.background()
     async with stdio_server() as (read, write):
         await server.run(read, write, server.create_initialization_options())
 

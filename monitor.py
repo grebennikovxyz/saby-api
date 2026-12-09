@@ -16,14 +16,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from account_views import MOSCOW, profile_root, report_calendar
-from client import SabyClient, SabyError
+from client import SabyClient, SabyError, app_id
 from documents import list_incoming, reporting_events
 
 
 def profile():
     inn = os.getenv("SABY_NOTIFY_INN", "")
     org = os.getenv("SABY_NOTIFY_ORGANIZATION", "").strip()
-    app = os.getenv("SABY_APP_CLIENT_ID", "")
+    app = app_id()
     if not re.fullmatch(r"[0-9]{10}|[0-9]{12}", inn) or not org or not app:
         raise SabyError("Для уведомлений задайте SABY_NOTIFY_INN, точное SABY_NOTIFY_ORGANIZATION и SABY_APP_CLIENT_ID.")
     scope = sha256(json.dumps([inn, org, app]).encode()).hexdigest()
